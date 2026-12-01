@@ -1,0 +1,48 @@
+# Checks once a day whether the sources of the Jellyfin 12.z app changed and builds a new release when they did.
+# The build clones jellyfin-web (release-12.z) and jellyfin-tizen (master) fresh, so new app versions need no syncing
+# with the upstream fork. The body of the latest release records the commits it was built from.
+name: Update Check
+
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write   # start the build
+  contents: write  # keepalive commit
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build when jellyfin-web or jellyfin-tizen changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          web=$(gh api repos/jellyfin/jellyfin-web/commits/release-12.z --jq .sha)
+          tizen=$(gh api repos/jellyfin/jellyfin-tizen/commits/master --jq .sha)
+          sources="Sources: jellyfin-web release-12.z ${web:0:12}, jellyfin-tizen master ${tizen:0:12}"
+          # A failed build leaves the previous release as the latest one, so the next check tries again
+          last=$(gh release view --repo "$GITHUB_REPOSITORY" --json body --jq .body 2>/dev/null || true)
+          if grep -qF "$sources" <<< "$last"; then
+            echo "Up to date. $sources"
+          else
+            echo "Building. $sources"
+            gh workflow run build-new-release.yml --repo "$GITHUB_REPOSITORY" \
+              -f webReleaseTagName=release-12.z -f webPrereleaseTagName=release-12.z -f rawMarkdown="$sources"
+          fi
+
+      - name: Keep the schedule alive
+        # GitHub disables scheduled workflows in public repositories after 60 days without commits
+        run: |
+          if [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -gt $(( 45 * 86400 )) ]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            date -u +%F > .github/keepalive
+            git add .github/keepalive
+            git commit -m "Keep the scheduled update check alive"
+            git push
+          fi
