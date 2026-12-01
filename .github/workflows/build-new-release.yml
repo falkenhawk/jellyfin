@@ -169,6 +169,14 @@ jobs:
           if ${{ matrix.gray_fix == true }}; then
             sed -i 's/background: #000 !important;/background: transparent !important;/g' src/plugins/htmlVideoPlayer/style.scss
           fi
+
+          if [ -n "${{ matrix.h264_max_level }}" ]; then
+            # Samsung UE65NU8042 (2018, Tizen 4) does not open H.264 level 5.1 with 11 reference frames, while a level 4.1
+            # copy of the same video plays. The client allows level 5.1 on every Tizen, so Jellyfin sent such files
+            # as they are and the TV stayed on the backdrop. With the cap Jellyfin transcodes them instead.
+            sed -i 's/Value: maxH264Level.toString(),/Value: Math.min(maxH264Level, ${{ matrix.h264_max_level }}).toString(),/' src/scripts/browserDeviceProfile.js
+            grep -n "Math.min(maxH264Level, ${{ matrix.h264_max_level }})" src/scripts/browserDeviceProfile.js
+          fi
           
           if ${{ matrix.legacy == true }} && false; then
             SKIP_PREPARE=1 npm ci --no-audit
@@ -248,6 +256,9 @@ jobs:
   release:
     name: Publish the release
     runs-on: ubuntu-latest
+    # creating the release needs write access, the default token of a new repository can only read
+    permissions:
+      contents: write
     needs:
     - build
     - run-info
